@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#06281b" />
+    <meta name="description" content="Istiqlol stadioni (Farg'ona) — Neftchi o'yinlariga chiptani 3D stadionda tanlang." />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Istiqlol" />
+    <title>Istiqlol stadioni · Neftchi</title>
+  </head>
+  <body>
+    <canvas id="scene" tabindex="-1"></canvas>
+    <div id="labels"></div>
+
+    <!-- 1. Intro -->
+    <section id="intro" class="screen intro">
+      <div class="intro-top">
+        <div class="eyebrow">FARG'ONA · O'ZBEKISTON</div>
+        <h1 class="intro-title">Istiqlol<br />stadioni</h1>
+        <div class="intro-sub">Neftchi futbol klubining uy maydoni</div>
+        <div class="intro-demo">Norasmiy konsept-demo · klub yoki stadion bilan bog‘liq emas</div>
+      </div>
+      <div class="intro-bottom">
+        <div class="loader">
+          <div class="loader-text" id="intro-status">Stadion yuklanmoqda…</div>
+          <div class="bar"><i id="intro-bar"></i></div>
+        </div>
+        <button id="skip" class="skip" type="button">O'tkazib yuborish</button>
+      </div>
+    </section>
+
+    <!-- 2. Map + matches -->
+    <section id="map-ui" class="screen hidden">
+      <header class="map-head">
+        <div class="brand">
+          <div class="map-title">Istiqlol stadioni</div>
+          <div class="map-sub" id="map-sub">Farg'ona · Neftchi FK</div>
+        </div>
+        <div class="head-actions">
+          <button id="install-btn" class="icon-btn hidden" type="button" aria-label="Ilovani o'rnatish"></button>
+          <button id="tickets-btn" class="icon-btn" type="button" aria-label="Chiptalarim"><span id="tickets-count" class="badge hidden"></span></button>
+        </div>
+      </header>
+      <div class="sheet" id="match-sheet">
+        <div class="grip"></div>
+        <h2>Yaqindagi o'yinlar</h2>
+        <p class="muted">O'yinni tanlang — bo'sh joylarni 3D'da ko'ring.</p>
+        <div class="cards" id="match-cards"></div>
+        <div class="attrib">Norasmiy demo — chiptalar haqiqiy emas · Xarita: © OpenStreetMap hissadorlari</div>
+      </div>
+    </section>
+
+    <!-- 3. Booking steps -->
+    <section id="book-ui" class="screen hidden">
+      <header class="book-head">
+        <button class="round-btn" id="back-btn" type="button" aria-label="Orqaga"></button>
+        <div class="pill" id="match-pill"></div>
+        <button class="round-btn" id="night-btn" type="button" aria-label="Kun / tun"></button>
+      </header>
+      <div class="step-panel">
+        <div class="stepper" id="stepper">
+          <div class="st"><i></i><span>Tribuna</span></div>
+          <div class="st"><i></i><span>Blok</span></div>
+          <div class="st"><i></i><span>Joy</span></div>
+          <div class="st"><i></i><span>Xarid</span></div>
+        </div>
+        <div class="step-title" id="step-title"></div>
+        <div class="step-row">
+          <div class="step-hint" id="step-hint"></div>
+          <div class="legend hidden" id="legend">
+            <span><i class="lg free"></i>Bo'sh</span>
+            <span><i class="lg sold"></i>Sotilgan</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="tooltip" class="tooltip hidden">
+      <div class="tt-name"></div>
+      <div class="tt-row"><span class="tt-sub"></span><b class="tt-price"></b></div>
+    </div>
+
+    <!-- 4. View from the seat -->
+    <section id="view-ui" class="screen hidden">
+      <header class="view-head">
+        <button class="round-btn" id="view-close" type="button" aria-label="Yopish"></button>
+        <div class="pill" id="seat-pill"></div>
+      </header>
+      <div class="view-hint" id="view-hint"></div>
+      <div class="view-actions">
+        <button class="btn ghost" id="another-btn" type="button">Boshqa joy</button>
+        <button class="btn primary" id="buy-btn" type="button"></button>
+      </div>
+    </section>
+
+    <!-- Payment (demo) -->
+    <div id="pay" class="modal hidden">
+      <div class="modal-sheet">
+        <div class="grip"></div>
+        <h2>Buyurtma</h2>
+        <div class="order" id="order"></div>
+        <div class="demo-note">Namuna rejimi: haqiqiy pul yechilmaydi.</div>
+        <button class="btn primary wide" id="pay-confirm" type="button"></button>
+        <button class="btn text wide" id="pay-cancel" type="button">Bekor qilish</button>
+      </div>
+    </div>
+
+    <!-- 5. Ticket -->
+    <section id="ticket" class="screen ticket-screen hidden">
+      <div class="tk-wrap" id="tk-wrap"></div>
+    </section>
+
+    <!-- My tickets -->
+    <div id="tickets-sheet" class="modal hidden">
+      <div class="modal-sheet">
+        <div class="grip"></div>
+        <h2>Chiptalarim</h2>
+        <div id="tickets-list"></div>
+        <button class="btn text wide" id="tickets-close" type="button">Yopish</button>
+      </div>
+    </div>
+
+    <!-- iOS install help -->
+    <div id="ios-help" class="modal hidden">
+      <div class="modal-sheet">
+        <div class="grip"></div>
+        <h2>iPhone'ga o'rnatish</h2>
+        <ol class="howto">
+          <li>Safari pastidagi <b>Ulashish</b> tugmasini bosing <span id="ios-share-icon"></span></li>
+          <li><b>«Bosh ekranga qo'shish»</b> (Add to Home Screen) ni tanlang</li>
+          <li><b>Qo'shish</b> ni bosing — ilova bosh ekranda paydo bo'ladi</li>
+        </ol>
+        <button class="btn primary wide" id="ios-help-close" type="button">Tushunarli</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
