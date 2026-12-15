@@ -27,7 +27,7 @@ export const fmtShort = (d) => `${d.getDate()}-${MONTHS[d.getMonth()].slice(0, 3
 export const fmtNum = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 export const fmtPrice = (n) => `${fmtNum(n)} so'm`;
 
-export const priceFor = (stand, match) => Math.round((stand.price * match.mult) / 5000) * 5000;
+export const priceFor = (stand, match) => match.prices?.[stand.id] ?? Math.round((stand.price * match.mult) / 5000) * 5000;
 export const minPrice = (stands, match) => Math.min(...stands.map((s) => priceFor(s, match)));
 export const gatesOpen = (d) => new Date(d.getTime() - 2 * 3600 * 1000);
 

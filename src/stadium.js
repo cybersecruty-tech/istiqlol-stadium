@@ -2,17 +2,17 @@
 // Origin = centre of the football pitch, x = east, z = south (north = -z), y = up.
 // The pitch runs north–south, like the real one (OpenStreetMap way 419477045).
 import * as THREE from 'three';
+import { SE_N, BOWL, DEPTH, SEAT_W, STANDS, Ring, rowRingD, blockSpecs } from './layout.js';
+import LAYOUT from './data/layout.json';
 
-export const SE_N = 2.6; // superellipse exponent: oval bowl with straight-ish sides
+export { SE_N, BOWL, DEPTH, SEAT_W, STANDS, Ring };
+
 export const TRACK_IN = { a: 44, b: 74 };
 export const TRACK_OUT = { a: 53, b: 83 };
-export const BOWL = { a0: 54, b0: 88, rows: 22, tread: 0.86, rise: 0.45, h0: 2.0 };
-export const DEPTH = BOWL.rows * BOWL.tread;
 export const TOP_Y = BOWL.h0 + BOWL.rows * BOWL.rise;
 export const PARAPET_Y = TOP_Y + 1.1;
 export const OUTER_D = DEPTH + 0.35;
 export const PLAZA = { a: 94, b: 128 };
-export const SEAT_W = 0.5;
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -38,54 +38,6 @@ export function inwardAt(t, d, out = new THREE.Vector3()) {
   const q = bowlPoint(t, d - 1);
   return out.subVectors(q, p).setY(0).normalize();
 }
-
-// Arc-length table for one ring of the bowl so seats can be spaced evenly.
-export class Ring {
-  constructor(d, K = 2048) {
-    this.d = d;
-    this.K = K;
-    this.s = new Float32Array(K + 1);
-    const p = bowlPoint(0, d);
-    const q = new THREE.Vector3();
-    for (let i = 1; i <= K; i++) {
-      bowlPoint((i / K) * TAU, d, 0, q);
-      this.s[i] = this.s[i - 1] + p.distanceTo(q);
-      p.copy(q);
-    }
-    this.length = this.s[K];
-  }
-  sAt(t) {
-    const k = Math.floor(t / TAU);
-    const f = ((t - k * TAU) / TAU) * this.K;
-    const i = Math.min(this.K - 1, Math.floor(f));
-    return this.s[i] + (this.s[i + 1] - this.s[i]) * (f - i) + k * this.length;
-  }
-  tAt(s) {
-    const k = Math.floor(s / this.length);
-    const r = s - k * this.length;
-    let lo = 0;
-    let hi = this.K;
-    while (hi - lo > 1) {
-      const m = (lo + hi) >> 1;
-      if (this.s[m] <= r) lo = m;
-      else hi = m;
-    }
-    const f = lo + (r - this.s[lo]) / Math.max(1e-6, this.s[lo + 1] - this.s[lo]);
-    return (f / this.K) * TAU + k * TAU;
-  }
-}
-
-// t is the superellipse angle: 0 = east, 90 = south, 180 = west, 270 = north.
-export const STANDS = [
-  { id: 'E', name: 'Sharqiy tribuna', from: -30, to: 30, nb: 5, price: 60000, demand: 0.42, gate: 3 },
-  { id: 'SE', name: 'Janubi-sharqiy burchak', from: 30, to: 60, nb: 2, price: 35000, demand: 0.3, gate: 4 },
-  { id: 'S', name: 'Janubiy tribuna', from: 60, to: 120, nb: 4, price: 30000, demand: 0.55, gate: 5 },
-  { id: 'SW', name: "Janubi-g'arbiy burchak", from: 120, to: 150, nb: 2, price: 35000, demand: 0.3, gate: 6 },
-  { id: 'W', name: "G'arbiy markaziy tribuna", from: 150, to: 210, nb: 5, price: 90000, demand: 0.6, gate: 7 },
-  { id: 'NW', name: "Shimoli-g'arbiy burchak", from: 210, to: 240, nb: 2, price: 35000, demand: 0.3, gate: 8 },
-  { id: 'N', name: 'Shimoliy tribuna', from: 240, to: 300, nb: 4, price: 30000, demand: 0.6, gate: 1 },
-  { id: 'NE', name: 'Shimoli-sharqiy burchak', from: 300, to: 330, nb: 2, price: 35000, demand: 0.3, gate: 2 },
-];
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -689,6 +641,8 @@ function makeOverlay(t0, t1, inset, midRing, color) {
   return m;
 }
 
+const LAYOUT_BY_ID = new Map(LAYOUT.blocks.map((b) => [b.id, b]));
+
 function buildBlock(id, stand, t0, t1, g0, g1, rings, geo, mat, midRing) {
   const pos = [];
   const rot = [];
@@ -702,7 +656,7 @@ function buildBlock(id, stand, t0, t1, g0, g1, rings, geo, mat, midRing) {
     const ring = rings[r];
     const s0 = ring.sAt(t0) + g0;
     const s1 = ring.sAt(t1) - g1;
-    const n = Math.floor((s1 - s0) / SEAT_W) + 1;
+    const n = LAYOUT_BY_ID.get(id).rows[r];
     rowLen.push(n);
     const off = s0 + (s1 - s0 - (n - 1) * SEAT_W) / 2;
     for (let i = 0; i < n; i++) {
@@ -767,18 +721,17 @@ export function buildStadium() {
   group.add(buildFloodlights(hooks));
 
   const rings = [];
-  for (let r = 0; r < BOWL.rows; r++) rings.push(new Ring((r + 0.55) * BOWL.tread));
+  for (let r = 0; r < BOWL.rows; r++) rings.push(new Ring(rowRingD(r)));
   const midRing = new Ring(DEPTH / 2);
   const seatGeo = makeSeatGeo();
   const seatMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 });
 
   const stands = [];
   const blocks = [];
-  let no = 101;
+  const specs = blockSpecs();
   STANDS.forEach((def, si) => {
     const t0 = def.from * DEG;
     const t1 = def.to * DEG;
-    const dt = (t1 - t0) / def.nb;
     const tm = (t0 + t1) / 2;
     const stand = { ...def, index: si, t0, t1, blocks: [] };
     stand.anchor = bowlPoint(tm, DEPTH / 2, rowY(BOWL.rows / 2));
@@ -788,9 +741,8 @@ export function buildStadium() {
     stand.overlay = makeOverlay(t0, t1, 1.4, midRing, '#22c55e');
     stand.overlay.userData.stand = stand;
     group.add(stand.overlay);
-    for (let j = 0; j < def.nb; j++) {
-      const bt0 = t0 + j * dt;
-      const block = buildBlock(no++, stand, bt0, bt0 + dt, j === 0 ? 1.6 : 0.6, j === def.nb - 1 ? 1.6 : 0.6, rings, seatGeo, seatMat, midRing);
+    for (const sp of specs.filter((x) => x.standIndex === si)) {
+      const block = buildBlock(sp.id, stand, sp.t0, sp.t1, sp.g0, sp.g1, rings, seatGeo, seatMat, midRing);
       group.add(block.mesh, block.overlay);
       stand.blocks.push(block);
       blocks.push(block);

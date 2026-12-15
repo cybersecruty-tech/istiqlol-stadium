@@ -1132,3 +1132,31 @@ svg {
   color: rgba(255, 255, 255, 0.75);
   animation: rise 1.1s 0.7s both cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+
+/* ---------------- live payments ---------------- */
+.pay-methods {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.pay-methods .btn.wide {
+  height: 52px;
+}
+.btn.pay-payme {
+  background: #33cccc;
+  color: #04302f;
+  box-shadow: 0 8px 22px rgba(51, 204, 204, 0.35);
+}
+.btn.pay-click {
+  background: #0090ff;
+  color: #fff;
+  box-shadow: 0 8px 22px rgba(0, 144, 255, 0.3);
+}
+.spinner.dark {
+  border-color: rgba(0, 0, 0, 0.15);
+  border-top-color: var(--green);
+}
+body.live .intro-demo,
+body.live .demo-only {
+  display: none;
+}

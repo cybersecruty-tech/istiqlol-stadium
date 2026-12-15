@@ -7,6 +7,7 @@ import { buildCity } from './city.js';
 import { Fireworks } from './fireworks.js';
 import { getMatches, fmtDate, fmtShort, fmtTime, fmtNum, fmtPrice, priceFor, minPrice, gatesOpen, soldMap } from './data.js';
 import { loadTickets, addTicket, boughtSet } from './tickets.js';
+import { api, detectServer, decodeTaken, ApiError } from './api.js';
 import { ICON } from './icons.js';
 
 const $ = (s) => document.querySelector(s);
@@ -20,8 +21,10 @@ const isMouse = (e) => e.pointerType === 'mouse';
 
 const world = new World($('#scene'));
 const { camera, controls } = world;
-const matches = getMatches();
-const state = { mode: 'boot', match: null, stand: null, block: null, seat: -1, hover: null, look: null, sold: new Map(), bought: boughtSet() };
+let matches = getMatches();
+// server = null → demo mode (no backend, e.g. GitHub Pages); otherwise live sales through Payme/Click
+let server = null;
+const state = { mode: 'boot', match: null, stand: null, block: null, seat: -1, hover: null, look: null, sold: new Map(), bought: boughtSet(), avail: null };
 let stadium = null;
 let fireworks = null;
 
@@ -167,7 +170,14 @@ function setControls(kind) {
 /* ------------------------------------------------------------------ prices / availability */
 const standPrice = (s) => priceFor(s, state.match);
 function soldOf(block) {
-  if (!state.sold.has(block.id)) state.sold.set(block.id, soldMap(state.match, block, state.bought));
+  if (!state.sold.has(block.id)) {
+    if (server) {
+      const a = state.avail;
+      const taken = a?.blocks[block.id] ? decodeTaken(a.blocks[block.id], block.count) : new Uint8Array(block.count);
+      if (a?.closedStands.includes(block.stand.id)) taken.fill(1);
+      state.sold.set(block.id, taken);
+    } else state.sold.set(block.id, soldMap(state.match, block, state.bought));
+  }
   return state.sold.get(block.id);
 }
 const freeIn = (block) => soldOf(block).reduce((n, s) => n + (s ? 0 : 1), 0);
@@ -257,16 +267,39 @@ async function boot() {
   world.applyNight();
   $('#map-sub').textContent = `Farg'ona · ${fmtNum(Math.round(stadium.capacity / 100) * 100)} o'rin · Neftchi FK`;
   $('#intro-bar').style.width = '45%';
-  fireworks.active = true;
-  state.mode = 'intro';
+  server = await detectServer();
+  if (server) {
+    try {
+      matches = (await api.get('/matches')).map((m) => ({ ...m, date: new Date(m.kickoff), mult: 1, demand: 1 }));
+    } catch {
+      matches = [];
+    }
+    document.body.classList.toggle('live', server.payments.payme || server.payments.click);
+  }
   renderMatches();
   renderTicketCount();
+  const ret = new URLSearchParams(location.search);
+  if (server && ret.get('order') && ret.get('t')) {
+    history.replaceState(null, '', location.pathname);
+    state.mode = 'intro';
+    goMap();
+    resumeOrder(ret.get('order'), ret.get('t'));
+    return;
+  }
+  fireworks.active = true;
+  state.mode = 'intro';
+  if (skipRequested) goMap();
 }
 
-$('#skip').addEventListener('click', () => goMap());
+let skipRequested = false;
+$('#skip').addEventListener('click', () => (state.mode === 'intro' ? goMap() : (skipRequested = true)));
 
 /* ------------------------------------------------------------------ flow: map */
 function renderMatches() {
+  if (!matches.length) {
+    $('#match-cards').innerHTML = '<div class="card"><b>Hozircha sotuvdagi o‘yin yo‘q</b><div class="muted" style="margin-top:6px">Yangi o‘yinlar e’lon qilinishi bilan shu yerda chiqadi.</div></div>';
+    return;
+  }
   $('#match-cards').innerHTML = matches
     .map(
       (m) => `
@@ -305,6 +338,7 @@ async function goMap() {
   if (fromIntro) {
     $('#intro').classList.add('fade');
     await sleep(350);
+    if (state.mode !== 'map') return; // e.g. a ticket opened meanwhile (return from Payme/Click)
   }
   showScreen('#map-ui');
   world.setNight(false);
@@ -328,11 +362,23 @@ world.frameHooks.push(() => {
   }
 });
 
-function selectMatch(m) {
+async function loadAvailability() {
+  if (!server || !state.match) return;
+  try {
+    state.avail = await api.get(`/matches/${state.match.id}/availability`);
+    state.sold = new Map();
+  } catch {
+    toast('Bo‘sh joylarni yuklab bo‘lmadi');
+  }
+}
+
+async function selectMatch(m) {
   state.match = m;
   state.sold = new Map();
   state.bought = boughtSet();
+  state.avail = null;
   $('#match-pill').innerHTML = `${m.home.abbr} – ${m.away.abbr} <small>${fmtShort(m.date)}</small>`;
+  await loadAvailability();
   goStand();
 }
 
@@ -399,6 +445,12 @@ async function goSeat(block, keepSeat = false) {
   hideOverlays();
   paintBlock(block, sel);
   showTooltip(block.top, `Blok ${block.id}`, `${freeIn(block)} bo‘sh joy`, fmtPrice(standPrice(block.stand)));
+  if (server)
+    loadAvailability().then(() => {
+      if (state.block !== block || state.mode !== 'seat') return;
+      paintBlock(block, state.seat);
+      showTooltip(block.top, `Blok ${block.id}`, `${freeIn(block)} bo‘sh joy`, fmtPrice(standPrice(block.stand)));
+    });
   labels.set(block.rowAnchors.map((r) => ({ pos: r.pos, cls: 'row', html: `${r.row}-qator` })));
   const v = frameOn(block.anchor, block.inward, block.halfWidth + 2, 33 * D2R, 18, 48);
   const ok = await world.flyTo(v.pos, v.target, { dur: keepSeat ? 1.5 : 1.6 });
@@ -567,22 +619,166 @@ function currentOrder() {
   return { m, b, i, stand: b.stand, price: standPrice(b.stand), row: b.rows[i], seat: b.nums[i] };
 }
 
-$('#buy-btn').addEventListener('click', () => {
-  snapshot = captureView();
-  const o = currentOrder();
+const PENDING_KEY = 'istiqlol.pending';
+const savePending = (p) => {
+  try {
+    localStorage.setItem(PENDING_KEY, JSON.stringify(p));
+  } catch {
+    /* storage full */
+  }
+};
+const loadPending = () => {
+  try {
+    return JSON.parse(localStorage.getItem(PENDING_KEY));
+  } catch {
+    return null;
+  }
+};
+
+function orderSummary(o) {
   $('#order').innerHTML = `
     <div class="ln"><span>O‘yin</span><b>${o.m.home.name} – ${o.m.away.name}</b></div>
     <div class="ln"><span>Sana</span><b>${fmtDate(o.m.date)}</b></div>
     <div class="ln"><span>Joy</span><b>${o.stand.name}<br>Blok ${o.b.id} · ${o.row}-qator · ${o.seat}-o‘rin</b></div>
     <div class="ln"><span>Xizmat haqi</span><b>0 so‘m</b></div>
     <div class="ln total"><span>Jami</span><b>${fmtPrice(o.price)}</b></div>`;
+}
+
+$('#buy-btn').addEventListener('click', () => {
+  snapshot = captureView();
+  const o = currentOrder();
+  orderSummary(o);
   const btn = $('#pay-confirm');
-  btn.disabled = false;
-  btn.innerHTML = `To‘lash · ${fmtPrice(o.price)}`;
+  const methods = $('#pay-methods');
+  const note = $('.demo-note');
+  if (server) {
+    const p = server.payments;
+    btn.classList.add('hidden');
+    methods.innerHTML =
+      (p.payme ? `<button class="btn pay-payme wide" type="button" data-pay="payme">Payme orqali to‘lash</button>` : '') +
+      (p.click ? `<button class="btn pay-click wide" type="button" data-pay="click">Click orqali to‘lash</button>` : '') +
+      (p.test ? `<button class="btn primary wide" type="button" data-pay="test">Test to‘lov (sinov rejimi)</button>` : '') +
+      (!p.payme && !p.click && !p.test ? '<div class="demo-note">Onlayn to‘lov hali ulanmagan. Chiptani stadion kassasidan oling.</div>' : '');
+    methods.querySelectorAll('[data-pay]').forEach((el) => (el.disabled = false));
+    note.textContent = p.test ? 'Sinov rejimi: test to‘lovda pul yechilmaydi.' : `Joy ${server.holdMinutes} daqiqaga siz uchun band qilinadi.`;
+    note.classList.remove('hidden');
+  } else {
+    methods.innerHTML = '';
+    btn.classList.remove('hidden');
+    btn.disabled = false;
+    btn.innerHTML = `To‘lash · ${fmtPrice(o.price)}`;
+    note.textContent = 'Namuna rejimi: haqiqiy pul yechilmaydi.';
+    note.classList.remove('hidden');
+  }
+  $('#pay-cancel').textContent = 'Bekor qilish';
   show('#pay');
 });
 $('#pay-cancel').addEventListener('click', () => show('#pay', false));
 $('#pay').addEventListener('click', (e) => e.target.id === 'pay' && show('#pay', false));
+
+$('#pay-methods').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pay]');
+  if (b) startPayment(b.dataset.pay, b);
+});
+
+async function startPayment(method, btnEl) {
+  const o = currentOrder();
+  $('#pay-methods')
+    .querySelectorAll('[data-pay]')
+    .forEach((x) => (x.disabled = true));
+  btnEl.innerHTML = '<i class="spinner"></i> Joy band qilinmoqda…';
+  let res;
+  try {
+    res = await api.post('/orders', { matchId: o.m.id, seats: [{ block: o.b.id, row: o.row, num: o.seat }], returnUrl: location.origin + location.pathname });
+  } catch (err) {
+    show('#pay', false);
+    toast(err.message);
+    if (err instanceof ApiError && err.status === 409) {
+      await loadAvailability();
+      goSeat(o.b);
+    }
+    return;
+  }
+  const { order, token, pay } = res;
+  savePending({ id: order.id, t: token, img: snapshot });
+  if (method === 'test') {
+    btnEl.innerHTML = '<i class="spinner"></i> To‘lov amalga oshirilmoqda…';
+    try {
+      finishPaid(await api.post(`/orders/${order.id}/test-pay?t=${encodeURIComponent(token)}`), snapshot);
+    } catch (err) {
+      show('#pay', false);
+      toast(err.message);
+    }
+    return;
+  }
+  btnEl.innerHTML = `<i class="spinner"></i> ${method === 'payme' ? 'Payme' : 'Click'} ochilmoqda…`;
+  location.href = pay[method];
+}
+
+function ticketFromServer(order, t, img) {
+  return {
+    code: t.code,
+    live: true,
+    matchId: order.match.id,
+    comp: order.match.comp,
+    home: order.match.home,
+    away: order.match.away,
+    date: order.match.kickoff,
+    stand: t.standName,
+    gate: t.gate,
+    block: t.block,
+    row: t.row,
+    seat: t.num,
+    price: t.price,
+    img,
+    createdAt: Date.now(),
+  };
+}
+
+async function finishPaid(order, img) {
+  show('#pay', false);
+  localStorage.removeItem(PENDING_KEY);
+  const known = new Set(loadTickets().map((t) => t.code));
+  const list = order.tickets.filter((t) => !known.has(t.code)).map((t) => addTicket(ticketFromServer(order, t, img)));
+  renderTicketCount();
+  state.sold = new Map();
+  if (state.match?.id === order.match.id) loadAvailability();
+  const first = list[0] || loadTickets().find((t) => t.code === order.tickets[0]?.code);
+  if (first) showTicket(first, true);
+}
+
+function payStatus(text, busy, retry) {
+  $('#order').innerHTML = `<div class="ln" style="justify-content:center;gap:10px;padding:18px 14px">${busy ? '<i class="spinner dark"></i>' : ''}<b style="text-align:center">${text}</b></div>`;
+  $('#pay-confirm').classList.add('hidden');
+  $('.demo-note').classList.add('hidden');
+  $('#pay-methods').innerHTML = retry ? '<button class="btn primary wide" type="button" id="pay-retry">Qayta tekshirish</button>' : '';
+  $('#pay-retry')?.addEventListener('click', retry);
+  $('#pay-cancel').textContent = busy ? 'Yopish' : 'Yopish';
+  show('#pay');
+}
+
+async function resumeOrder(id, t) {
+  const pending = loadPending();
+  const img = pending && String(pending.id) === String(id) ? pending.img : null;
+  payStatus('To‘lov tekshirilmoqda…', true);
+  for (let k = 0; k < 45; k++) {
+    let o = null;
+    try {
+      o = await api.get(`/orders/${encodeURIComponent(id)}?t=${encodeURIComponent(t)}`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return payStatus('Buyurtma topilmadi.');
+    }
+    if (!$('#pay').classList.contains('hidden') || k === 0) {
+      if (o?.status === 'paid') return finishPaid(o, img);
+      if (o && (o.status === 'cancelled' || o.status === 'expired')) {
+        localStorage.removeItem(PENDING_KEY);
+        return payStatus('To‘lov amalga oshmadi — buyurtma bekor qilindi, joy bo‘shatildi.');
+      }
+    } else return;
+    await sleep(2000);
+  }
+  payStatus('To‘lov hali tasdiqlanmadi. Biroz kutib, qayta tekshiring.', false, () => resumeOrder(id, t));
+}
 
 $('#pay-confirm').addEventListener('click', async () => {
   const btn = $('#pay-confirm');
@@ -642,7 +838,7 @@ async function showTicket(t, fresh = false) {
         <img src="${qr}" alt="QR kod" />
         <code>${t.code}</code>
         <p>Bu kodni ${t.gate}-darvozada ko‘rsating</p>
-        <div class="tk-demo">Norasmiy namuna chipta — haqiqiy kirish uchun yaroqsiz</div>
+        ${t.live ? '' : '<div class="tk-demo">Norasmiy namuna chipta — haqiqiy kirish uchun yaroqsiz</div>'}
       </div>
     </div>
     <div class="tk-info">${ICON.clock}<span>Darvozalar ${fmtTime(gatesOpen(d))} da ochiladi. Xavfsizlik tekshiruvi uchun vaqt qoldiring.</span></div>

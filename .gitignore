@@ -2,3 +2,5 @@ node_modules
 dist
 *.mp4
 .claude/
+.env
+server/data/
